@@ -1,0 +1,272 @@
+"""MOTOR 3D (28-dic-2026). Base: github.com/nocodehack/animation-engine (Apache 2.0), clonado en repo/ y enlazado como ./engine. En la nube funciona sin tarjeta grafica: xvfb-run -a python D3.py [segundos] (hoja a 540) | ren.py hoja <seg...> | ren.py son | ren.py 0 2 y ren.py 1 2 (render en dos partes) y luego monta.sh. Necesita ademas hist.py, eng.py, base.py, pj.py, armar.py, sfx y musicas (motor-dibujo.txt, motor-historias.txt, motor-historias-2.txt). pip: moderngl numpy scipy opencv-python pillow imageio-ffmpeg python-dotenv cairocffi. mundo.py = piezas reutilizables (familia, casa, comedor, fotos, jardin, cartel). D3.py = planos y animacion de La casa de un dolar."""
+##### guiones.py
+G={'D':[('nD',"Compraste una casa por un dólar. Venía con una familia adentro."),('nD',"Te sirven la cena. Te llaman papá."),('nD',"Y en las fotos de la pared, ya sales tú."),('nD',"Entonces, el niño te habla al oído."),('N',"El último papá también pagó un dólar. Está en el jardín."),('nD',"¿Qué haces? Opción A: escapas con el niño. Pero no sabes si es uno de ellos. Opción B: escapas solo. Pero lo dejas con ellos."),('nD',"Tienes cinco segundos. ¿A, o B?")]}
+TORD=[]
+GAP={('D',3):.35,('D',4):.7}
+##### mundo.py
+"""Piezas propias sobre animation-engine (Apache 2.0, NoCodeHack): casa, comedor, fotos, jardin, familia."""
+import numpy as np
+from math import sin,cos,pi
+from engine.core import V,Mesh,rot,roll,tilt,up,ease,lerp,sat,eye3
+from engine.effects import Air
+from engine.characters import CharacterSpec,pose,_material,_hair
+from engine.characters.presets import bowler,brim,flat
+from engine.animation import walk,gesture,turn
+from engine.environments import terrain,lantern
+PAL=['#d9738c','#2d3f6e','#2f8f8a','#8a2f3f','#2f7a55','#1f5f66','#ffe9c2','#8a5a3c','#120c18','#d8452f','#f2b632','#c9d2e6','#5a3a5a','#f4f0e6']
+ROSA,TECHO,PARED,PUERTA,HOJA,ZOCALO,FONDO,TIERRA,NEGRO,ROJO,ORO,GRIS,MORA,PLATO=range(80,94)
+_v=lambda h:'vec3(%s)'%','.join('%.3f'%((int(h[i:i+2],16)/255)**1.0) for i in(1,3,5))
+SHADER='void deform(inout vec3 p,inout vec3 n){}\nconst vec3 PALS[%d]=vec3[%d](%s);\n'%(len(PAL),len(PAL),','.join(map(_v,PAL)))+'''
+void paint(inout vec3 col,int k,vec3 p,vec3 n,float nl,float a,float grit){
+ if(k==20){float t=noise(p.xz*.05)-.5;col*=vec3(.36,.70,.36)+t*.25;}
+ if(k>=80&&k<94){vec3 L=max(vec3(0.),(col-.067*grit)/ink);vec3 c=PALS[k-80];
+  if(k==82){float s=step(.5,fract(p.x*.72+p.z*.72));c=mix(c,c*1.17,s);}
+  if(k==80)c*=.95+.07*step(.12,fract(p.y*1.7));
+  if(k==81)c*=.82+.25*step(.16,fract(p.y*2.2+.5*step(.5,fract(p.z*.6))));
+  if(k==87)c*=.8+.5*a;
+  col=c*L+.02*grit;}
+}'''
+TU=CharacterSpec('Tu','swept','#ffcf9e','#2f9e6e','#ffd24a',hair='#7a3b1e',ratio=1.06,band=(1.0,1.2),expression='neutral')
+MAMA=CharacterSpec('Mama','plain','#ffe6da','#b8326a','#ffd9e6',hair='#2a1730',cheek='#ff7f95')
+NINA=CharacterSpec('Nina','plain','#ffe6da','#f2b632','#fff2cf',hair='#c5662a',cheek='#ff7f95')
+NINO=CharacterSpec('Nino','plain','#ffe6da','#3d6fd6','#dfe8ff',hair='#2a1730',cheek='#ff7f95')
+def sub(m,s,o,fn,ymin=None):
+    q=Mesh();o=np.asarray(o,float);q.eye=(m.eye-o)/s;q.materials=m.materials;q.air=Air();q.uniforms=m.uniforms;q.shot=m.shot
+    r=fn(q)
+    for a in q.v:
+        a[:,:3]=a[:,:3]*s+o
+        if ymin is not None:a[:,1]=np.maximum(a[:,1],ymin)
+    m.v+=q.v;m.i+=[i+m.count for i in q.i];m.count+=q.count
+    if ymin is None:m.soles+=[(a*s+o,b*s+o) for a,b in q.soles]
+    return r[0]*s+o,r[1]
+def pelo(m,h,H,sp,ex):
+    w,sl=_material(m,sp,ex);p=lambda x,y,z:h+H@V(x,y,z)
+    _hair(m,h,H,5 if sp is not NINO else 6,sl)
+    if sp is MAMA:
+        m.ball(p(0,.60,-.13),(.25,.21,.25),6,sl,H,21,13)
+        for d in(-1,1):m.ball(p(.43*d,-.02,-.10),(.15,.34,.25),6,sl,H,19,13)
+        m.ball(p(0,-.05,-.33),(.44,.42,.23),6,sl,H,19,13)
+    elif sp is NINA:
+        for d in(-1,1):
+            for j in range(4):m.ball(p(d*(.52+.05*j),.02-.19*j,-.06),(.15-.012*j,.135,.14),6,sl,H,17,11)
+            m.ball(p(d*.52,.13,-.06),(.12,.07,.13),32,R=H);m.ball(p(d*.70,-.70,-.06),(.09,.07,.09),32,R=H)
+        m.ball(p(0,-.02,-.33),(.42,.36,.2),6,sl,H,19,13)
+    else:
+        m.ball(p(0,.33,.10),(.50,.20,.44),6,sl,H,23,13);m.ball(p(.05,.56,-.02),(.07,.15,.07),6,sl,H@roll(-.4),13,9)
+def fam(m,t,sp,o,s=1.,ex='smile',ymin=None,**k):
+    def f(q):
+        h,H=pose(q,t,sp,V(0,0,0),expression=ex,**k);pelo(q,h,H,sp,ex);return h,H
+    return sub(m,s,o,f,ymin)
+def corre(m,t,sp,o,s=1.,ex=None,**k):
+    def f(q):
+        h,H=walk(q,t,sp,V(0,0,0),expression=ex,**k)
+        if sp is not TU:pelo(q,h,H,sp,ex)
+        return h,H
+    return sub(m,s,o,f)
+def arbol(m,o,h,r):
+    m.rod(o-up*.3,o+up*h*.6,.06*h,22,0,9);g=np.random.default_rng(int(r))
+    for j in range(5):
+        a=j*2.4;m.ball(o+V(cos(a)*.17*h,h*(.62+.09*j),sin(a)*.17*h),V(.26,.23,.26)*h*(1.05-.09*j),HOJA,n=17,m=11)
+def ventana(m,x,y,z,w,h,cruz=1):
+    m.box(V(x,y,z+.05),V(w+.34,h+.34,.16),57);m.box(V(x,y,z+.15),V(w,h,.06),46)
+    if cruz:m.box(V(x,y,z+.22),V(.09,h,.07),57);m.box(V(x,y,z+.22),V(w,.09,.07),57)
+def casa(m,o,grande=1):
+    b=lambda x,y,z,w,h,d,k,R=eye3:m.box(o+V(x,y,z),V(w,h,d),k,0,R)
+    b(0,3.1,0,9,6.6,7,ROSA);b(0,.25,0,9.3,.7,7.3,38)
+    for d in(-1,1):b(4.45*d,3.2,3.45,.34,6.6,.34,57)
+    b(0,3.75,3.55,9.1,.2,.2,57)
+    for j in range(13):b(0,6.4+.27*j,0,9.0*(1-j/13),.28,6.9,ROSA)
+    for d in(-1,1):b(d*2.45,8.05,0,6.45,.36,8.3,TECHO,roll(-d*.655))
+    b(2.6,9.3,-.6,1.0,2.8,1.0,38);b(2.6,10.75,-.6,1.25,.3,1.25,57)
+    for d in(-1,1):b(d*2.5,8.0,4.12,6.35,.26,.16,57,roll(-d*.655))
+    p=lambda x,y,w,h,c=1:ventana(m,o[0]+x,o[1]+y,o[2]+3.5,w,h,c)
+    p(-2.4,5.2,1.3,1.5);p(2.4,5.2,1.3,1.5);p(0,7.6,1.0,1.2)
+    b(-2.1,1.85,3.55,2.1,3.7,.22,57);b(-2.1,1.8,3.66,1.7,3.4,.14,PUERTA);b(-2.1,2.6,3.76,.9,.9,.06,46);m.ball(o+V(-1.5,1.7,3.85),.11,48)
+    b(-2.1,.12,4.6,2.8,.24,2.0,38);b(-2.1,4.1,4.4,2.9,.18,1.9,TECHO,tilt(.2))
+    for d in(-1,1):b(-2.1+1.25*d,2.1,5.15,.16,3.9,.16,57)
+    if grande:p(2.3,2.75,2.9,2.3,0);b(2.3,1.42,4.12,3.4,.5,1.15,PUERTA);[m.ball(o+V(1.0+.44*j,1.78,4.45),(.2,.17,.2),[HOJA,ROJO,HOJA,ORO][j%4],n=11,m=8) for j in range(7)]
+def cartel(m,o,s=1.,ry=0):
+    A=rot(ry);q=lambda x,y,z:o+A@V(x,y,z)*s
+    for x in(-1.15,1.15):m.box(q(x,1.6,0),V(.16,3.4,.16)*s,44,0,A)
+    m.box(q(0,2.95,.06),V(2.75,.95,.12)*s,50,0,A);m.box(q(0,1.85,.06),V(2.75,1.15,.12)*s,51,0,A)
+def lapida(m,o):
+    m.box(o+V(0,.75,0),V(.14,1.5,.14),44);m.box(o+V(0,1.35,.09),V(1.25,.62,.1),51)
+def sombrero(m,o,R):
+    w,sl=_material(m,bowler,None)
+    m.shape(o,[.01,.478,.478,.444,.355,.217,.01],[.224,.224,.378,.478,.556,.589,.601],6,sl,R,53);m.shape(o,[.01,.531,.571,.579,.522,.01],[.202,.202,.222,.255,.25,.25],7,sl,R,55)
+C=V(100,0,0);J=V(-100,0,0)
+def foto(m,t,x,papa,k=1.):
+    o=C+V(x,3.95,-4.78);w,h=2.15*k,2.0*k
+    for i,(sp,dx,s) in enumerate(((MAMA,-.70,.52),(NINO,.37,.35),(NINA,.78,.43))):fam(m,0,sp,o+V(dx*k,-.86*k,.16),s*k)
+    sub(m,.55*k,o+V(-.14*k,-.86*k,.10),lambda q:pose(q,0,papa,V(0,0,0),expression='smile'))
+def mundo(m):
+    a=np.linspace(-190,190,60);terrain(m,a,np.linspace(-60,60,40),lambda x,z:0*x)
+    # calle
+    casa(m,V(0,0,0))
+    for j in range(16):m.box(V(-2.1+1.5*sat(j/9),.03,6+j*1.3),V(1.9,.08,1.1),GRIS,0,rot(.07*sin(j*3)))
+    for j in range(-13,14):
+        if -3<j*.8<4.2:continue
+        m.box(V(j*.8,.65,14.2),V(.42,1.35,.1),57);
+    for d in(-1,1):m.box(V(-7.2 if d<0 else 8.2,.75,14.1),V(8.2 if d<0 else 8,.12,.08),57)
+    for x,z,h in((-7.5,-1,8),(8,-3,9.5),(-9,8,6),(9.5,7,6.5),(-13,-8,11),(13,-9,11),(-6,-12,12),(5,-13,13),(-15,3,9),(15,3,9)):arbol(m,V(x,0,z),h,x+20)
+    # comedor
+    b=lambda x,y,z,w,h,d,k,R=eye3:m.box(C+V(x,y,z),V(w,h,d),k,0,R)
+    for j in range(15):b(-6.5+j,.06,1.5,.97,.12,14,44)
+    b(0,4.5,-5,15,9,.2,PARED);b(6.6,4.5,1.5,.2,9,14,PARED);b(0,4.5,8.6,15,9,.2,PARED)
+    b(0,.95,-4.86,15,1.9,.12,ZOCALO);b(0,1.95,-4.82,15,.14,.2,57);b(6.48,.95,1.5,.12,1.9,14,ZOCALO);b(6.45,1.95,1.5,.2,.14,14,57);b(0,.95,8.46,15,1.9,.12,ZOCALO);b(0,1.95,8.42,15,.14,.2,57)
+    b(0,1.45,.35,2.9,.16,4.3,44);b(0,1.545,.35,1.3,.03,4.5,ROJO)
+    for x in(-1.25,1.25):
+        for z in(-1.5,2.2):b(x,.7,z,.2,1.4,.2,44)
+    for x,z in((0,-1.25),(-.95,1.6),(.95,1.6),(0,2.0)):m.shape(C+V(x,1.56,z),[.01,.3,.42,.44,.01],[0,0,.05,.07,.045],PLATO,n=25);m.ball(C+V(x,1.62,z),(.24,.09,.24),TIERRA);m.ball(C+V(x+.1,1.69,z),(.1,.06,.1),HOJA)
+    m.shape(C+V(0,1.56,.4),[.01,.5,.6,.62,.01],[0,0,.1,.13,.1],48,n=29);m.ball(C+V(0,1.78,.4),(.40,.24,.33),TIERRA,n=21,m=13);[m.rod(C+V(d*.3,1.85,.5),C+V(d*.55,2.05,.75),.06,57) for d in(-1,1)]
+    for x,z in((-.75,.95),(.75,.95)):m.rod(C+V(x,1.56,z),C+V(x,2.05,z),.06,57);m.ball(C+V(x,2.15,z),(.05,.12,.05),52);m.shape(C+V(x,1.56,z),[.01,.17,.05],[0,.01,.07],48,n=15)
+    m.rod(C+V(0,5.6,.4),C+V(0,9,.4),.04,35);m.shape(C+V(0,5.1,.4),[.75,.7,.25,.05],[0,.1,.55,.62],32,n=27);m.ball(C+V(0,5.1,.4),.26,46)
+    for x,k in((-2.7,1.),(0,1.),(2.75,1.12)):b(x,3.95,-4.86,2.5*k,2.35*k,.14,48);b(x,3.95,-4.77,2.14*k,1.99*k,.08,FONDO)
+    # jardin
+    g=np.random.default_rng(3);casa(m,J+V(0,0,-19),0)
+    for x,z in((0,1.6),(-3.1,-1.2),(3.2,-1.0),(-3.3,-5),(.1,-4.4),(3.4,-5.2)):m.ball(J+V(x,.02,z),(.95,.42,1.45),TIERRA,n=23,m=13);lapida(m,J+V(x,0,z-1.7))
+    m.box(J+V(3.0,.03,3.9),V(1.9,.04,2.7),NEGRO);[m.ball(J+V(3.0+1.35*cos(q),.05,3.9+1.7*sin(q)),(.42,.22,.42),TIERRA,n=11,m=8) for q in np.linspace(0,6.28,17)]
+    m.rod(J+V(4.7,.1,4.1),J+V(5.0,2.1,3.9),.06,44);m.box(J+V(4.68,.2,4.1),V(.42,.6,.07),35)
+    for x,z,h in((-7,-3,7),(7.5,-4,8),(-9,-11,10),(9,-12,10),(-5.5,-14,8)):arbol(m,J+V(x,0,z),h,x+30)
+##### D3.py
+import sys
+from mundo import *
+from engine.scene import Scene
+from engine.camera import Shot
+T_=dict(ext=0,win=1.76,cena=3.44,papa=4.46,fotos=5.54,oido=7.74,jardin=12.70,que=14.86,a1=15.66,a2=17.84,b1=19.56,b2=21.58,fin=22.9);L=30.2
+c=lambda x,y,z:tuple(C+V(x,y,z));j=lambda x,y,z:tuple(J+V(x,y,z))
+calle=((0,0,7),24);sala=((100,2,0),13);jard=((-100,0,-4),20)
+def S(n,k,li,sh,sd=.2,**a):t=T_[n];return Shot(n,t,[(t+q[0],*q[1:]) for q in k],light=li,shadow=sh,sd=sd,**a)
+def paso(o,z0,v,ts):return lambda t:V(o,0,z0+v*(t-ts))
+shots=[S('ext',[(-.5,(.5,2.3,24.5),(.3,3.6,6),42),(.6,(.5,2.4,22.6),(.35,3.5,6),42),(2.2,(.9,2.6,19.4),(.7,3.2,6),42)],'dawn',calle),
+S('win',[(-.3,(2.0,3.0,11.6),(2.3,2.75,3.5),38),(1.8,(2.4,3.0,10.0),(2.36,2.75,3.5),37)],'dawn',calle),
+S('cena',[(-.3,c(-.8,3.7,5.6),c(0,2.45,-1.6),46),(1.4,c(.15,3.3,4.2),c(0,2.55,-1.8),44)],'dawn',sala),
+S('papa',[(-.3,c(0,3.0,-2.6),c(0,2.55,3.2),48),(1.4,c(0,2.95,-1.5),c(0,2.62,3.2),46)],'dawn',sala),
+S('fotos',[(-.3,c(-3.1,3.9,.3),c(-2.8,3.95,-5),40),(.45,c(-2.4,3.9,.2),c(-2.2,3.95,-5),40),(.85,c(-.1,3.9,.1),c(.1,3.95,-5),40),(1.3,c(2.3,3.95,-.2),c(2.6,3.95,-5),39),(1.6,c(2.6,4.05,-.9),c(2.6,4.1,-5),38),(2.4,c(2.6,4.1,-1.4),c(2.58,4.22,-5),37)],'dawn',sala,.12),
+S('oido',[(-.3,c(.3,3.15,5.2),c(-.25,2.55,-1.6),41),(1.9,c(.1,3.05,4.2),c(-.28,2.7,-1.6),40),(5.2,c(-.15,3.0,3.3),c(-.3,2.78,-1.6),39)],'dawn',sala,.4),
+S('jardin',[(-.3,j(.3,1.5,6.0),j(0,.9,1.8),36),(.45,j(.3,1.7,6.3),j(0,.9,1.8),37),(2.3,j(-.6,8.6,15),j(.3,.6,-3.4),50)],'dusk',jard,.25),
+S('que',[(-.3,c(.05,3.0,2.6),c(0,2.86,-1.6),30),(.9,c(0,2.95,1.2),c(0,2.86,-1.6),30)],'dawn',sala),
+S('a1',[(-.5,(-.1,2.2,11.6),(.05,1.95,5.3),46),(2.7,(.5,2.0,23.6),(.08,1.95,16.8),46)],'dusk',calle),
+S('a2',[(-.3,(.55,2.1,19.6),(.0,1.95,16),30),(1.9,(.0,2.05,18.4),(-.26,1.98,16),30)],'dusk',calle),
+S('b1',[(-.5,(1.9,1.5,11.6),(0,2.2,5.6),50),(2.4,(2.5,1.4,21.5),(-.1,2.3,15.4),50)],'dusk',calle),
+S('b2',[(-.3,(2.6,3.0,9.6),(2.3,2.62,3.5),36),(1.7,(2.35,2.9,7.7),(2.3,2.62,3.5),32)],'dusk',calle),
+S('fin',[(-.3,(.15,2.7,22.6),(.1,2.7,12),40),(7.6,(.1,2.6,20.8),(.05,2.6,12),40)],'dusk',calle)]
+def ola(t,k=1):return V(.72+.14*sin(t*9),2.75,.35)
+def vent(m,t,triste=0):
+    Z=3.98;y=1.7;w=ola(t)
+    h=(V(-.4,1.35,.3),None)
+    if not triste:
+        fam(m,t,MAMA,V(1.55,1.22,Z),.64,ymin=y,hands=(None,w));fam(m,t+.0,NINA,V(3.15,1.15,Z),.58,ymin=y,hands=(None,w));fam(m,t,NINO,V(2.36,1.18,Z+.22),.48,ymin=y,hands=(None,w))
+    else:
+        p=ease(T_['b2'],T_['b2']+1,t)
+        fam(m,t,MAMA,V(1.72,1.27,Z-.05),.68,ymin=y,turn=.5*p,nod=.12);fam(m,t,NINA,V(3.0,1.18,Z-.05),.60,ymin=y,turn=-.5*p,nod=.1)
+        fam(m,t,NINO,V(2.36,1.2,Z+.28),.49,ex='sad',ymin=y,hands=(V(-.62,2.35,.75),V(.62,2.35,.75)))
+def mesa(m,t,yo=1,vuelta=None,ex='smile'):
+    q=0 if vuelta is None else ease(vuelta,vuelta+.28,t)
+    if yo:pose(m,t,TU,C+V(0,0,-2.15),expression='sad' if t<4.25 else 'surprised',turn=.35*sin(t*3.2),hands=(C+V(-.55,1.62,-1.5),C+V(.55,1.62,-1.5)))
+    
+    if yo:fam(m,t,MAMA,C+V(-1.12,0,-2.0),1.,yaw=.75,nod=.06,hands=(None,V(.42,1.72,.72)));fam(m,t,NINA,C+V(1.08,.2,-2.0),.86,yaw=-.75,nod=.06,hands=(V(-.42,1.72,.72),None))
+    else:
+        a=.55*(1-q);fam(m,t,MAMA,C+V(-.86,0,3.7),1.,yaw=pi,turn=-a,nod=.04);fam(m,t,NINA,C+V(.84,.18,3.6),.86,yaw=pi,turn=a,nod=.04);fam(m,t,NINO,C+V(0,.42,3.0),.66,yaw=pi,nod=.3*(1-q))
+def anim(m,t):
+    s=m.shot;z=T_[s]
+    if s=='ext':
+        cartel(m,V(1.12,0,13.0),.78,-.08)
+        pose(m,t,TU,V(-.75,0,11.2),yaw=pi-.18,turn=.12*sin(t*2),hands=(None,V(-.05,2.35+.05*sin(t*6),10.9)));k=V(-.05,2.62+.05*sin(t*6),10.85);m.ball(k,(.13,.13,.05),48);m.rod(k,k+V(0,.42,0),.045,48);m.box(k+V(.08,.36,0),V(.16,.08,.06),48);vent(m,t)
+    elif s=='win':vent(m,t)
+    elif s=='cena':mesa(m,t)
+    elif s=='papa':mesa(m,t,0,4.62)
+    elif s=='fotos':foto(m,t,-2.7,bowler);foto(m,t,0,brim);foto(m,t,2.75,TU,1.12)
+    elif s=='oido':
+        a=t>12.05;pose(m,t,TU,C+V(.35,0,-1.6),yaw=-.12,turn=-.18+.1*ease(11.9,12.3,t),expression='surprised' if a else('blink' if 9.2<t<9.33 or 11.2<t<11.32 else 'sad'),nod=-.04)
+        p=ease(7.9,8.6,t);h,H=fam(m,t,NINO,C+V(-1.5+.5*p,.66,-1.35),.78,yaw=.72,turn=.0,lean=.10*p,nod=.05+.03*sin(t*9)*(10<t<14))
+        m.box(C+V(-1.0,.33,-1.35),V(.95,.66,.95),44)
+    elif s=='jardin':sombrero(m,J+V(0,.24,1.75),rot(.4)@tilt(-.10)@roll(-.12))
+    elif s=='que':pose(m,t,TU,C+V(0,0,-1.6),expression='surprised',turn=.1*sin(t*5))
+    elif s in('a1','b1'):
+        u=t-z+.6;v=3.6
+        corre(m,u,TU,V(-.62 if s=='a1' else -.1,0,5.3),1.,'surprised',stride=1.0,cadence=v,running=True)
+        if s=='a1':corre(m,u,NINO,V(.72,0,5.5),.68,'smile',stride=1.06,cadence=v/1.06/.68,running=True)
+        fam(m,t,MAMA,V(-2.35,.24,4.6),.86,hands=(None,ola(t)));fam(m,t,NINA,V(-1.55,.24,4.75),.72,hands=(None,ola(t)))
+    elif s=='a2':
+        p=ease(18.1,19.3,t);fam(m,t,NINO,V(0,0,16),.68,yaw=.0,turn=.75*(1-ease(17.9,18.5,t)),bank=.16*p,nod=.06)
+    elif s=='b2':vent(m,t,1)
+    else:
+        pose(m,t,TU,V(-.95,0,12.6),turn=.45*sin(t*1.7),expression='surprised');fam(m,t,NINO,V(1.0,0,12.9),.70,turn=-.25,hands=(V(-1.05,1.7,.35),None))
+        fam(m,t,MAMA,V(-2.45,.24,4.9),.95,hands=(None,ola(t)));fam(m,t,NINA,V(-1.4,.24,5.05),.78,hands=(None,ola(t)))
+scene=Scene(length=L,shots=shots,world=mundo,animate=anim,cast=(TU,MAMA,NINA,NINO),signs=('PAPÁ','SE VENDE','$1'),shader=SHADER)
+if __name__=='__main__':
+    import cv2,time;from engine.renderer import Renderer
+    r=Renderer(scene,540,[]);o=[]
+    ts=[float(x) for x in sys.argv[1:]] or [x for n,b in zip(list(T_.values()),list(T_.values())[1:]+[L]) for x in(b*.45+n*.55,b-.06)]
+    for t in ts:
+        a=time.time();im=r.draw(int(t*30),still=True);cv2.putText(im,f'{t:.1f}',(10,40),0,1,(255,255,255),2);o.append(cv2.resize(im,(270,480)));print(round(time.time()-a,2),end=' ')
+    while len(o)%7:o.append(o[0]*0)
+    cv2.imwrite('h3.jpg',np.vstack([np.hstack(o[i:i+7]) for i in range(0,len(o),7)]))
+##### ren.py
+import sys,subprocess,os,numpy as np,cairocffi as cai,cv2
+from D3 import *
+import D3
+from hist import H,pop,eo,ss,cl,hit,plate,grp,R,E,txt,ff,YE,OUT,rgb
+import hist
+from PIL import Image,ImageDraw
+from engine.renderer import Renderer,_load_texture
+from engine.export import _font
+s=H('D',"dolar familia adentro cena papa fotos sales tu nino oido jardin a b sabes ellos solo dejas cinco")
+t=s.t;e=lambda i,w=None,k=0:s.t(i,w,k,1)
+def pill(c,y,l,x,col,k,z=58):
+    if k<=0:return
+    ff(c);c.set_font_size(z);w=c.text_extents(x)[4]
+    with grp(c,540-(w+150)/2+60,y,0,k):R(c,-30,-58,w+165,132,38,'#000',None,0,.25);R(c,-38,-66,w+165,132,38,col,OUT,11);E(c,0,0,86,None,'#fff',OUT,11);txt(c,0,42,l,114,col);txt(c,104,21,x,z,al=0)
+VE,RO='#25a55b','#e8574a'
+def capa(c,T):
+    if t(1,'papa')-.05<T<T_['fotos']:plate(c,540,330,'«¡PAPÁ!»',128,'#fff','#c5202c',-4,pop(T-t(1,'papa')+.05))
+    if t(4,'jardin')-.02<T<T_['que']:plate(c,540,330,'EL JARDÍN',104,'#1f1a2e',YE,-3,pop(T-t(4,'jardin')+.02))
+    A,B=T_['a1'],T_['b1'];n=s.fin+.05
+    if A<=T<B:pill(c,300,'A','CON EL NIÑO',VE,pop(T-A))
+    elif B<=T<T_['fin']:pill(c,300,'B','ESCAPAS SOLO',RO,pop(T-B))
+    elif T>=T_['fin']:
+        u=T-T_['fin'];k0=len(s.L)-1
+        pill(c,300,'A','CON EL NIÑO',VE,.92*pop(u-.02)*(1+.14*hit(T,t(k0,'a'),6)));pill(c,452,'B','ESCAPAS SOLO',RO,.92*pop(u-.12)*(1+.14*hit(T,t(k0,'b'),6)))
+        q=T-n;k=pop(u-.4);pul=hit(q%1,0,8) if 0<=q<5 else 0
+        with grp(c,540,650,0,k*(1+.12*pul)):E(c,6,9,104,None,'#000',None,0,.25);E(c,0,0,104,None,'#1f1a2e',OUT,10);c.new_path();c.arc(0,0,84,-1.5708,-1.5708+6.2832*(1-cl(q/5)));c.set_source_rgb(*rgb(YE));c.set_line_width(17);c.stroke();txt(c,0,38,str(max(1,5-int(max(0,q)))),106)
+        if T>s.L[-1][1]+.4:txt(c,540,1330,'COMENTA  A  O  B',84*(1+.05*pul),'#fff','#1c1020',20)
+        if T>L-.4:k=ss((T-L+.4)/.36);R(c,-20,-20,1120,20+980*k,0,'#0d0814',None);R(c,-20,1940-980*k,1120,1000,0,'#0d0814',None)
+_sub=s.subs
+def subs(c,T):
+    with grp(c,0,1060 if T>=t(6)-.03 else 40):_sub(c,T)
+class Rr(Renderer):
+    def __init__(z):
+        super().__init__(scene,1080,[]);im=np.zeros((432,1024),'u1')
+        for j,(x,w,f) in enumerate((('SE VENDE',626,132),('$1',516,205))):
+            a=Image.new('L',(w,216));ImageDraw.Draw(a).text((w//2,104),x,font=_font(f),fill=255,anchor='mm');im[j*216:j*216+216]=np.asarray(a.resize((1024,216),3))
+        z.signs=_load_texture(z.ctx,im[:,:,None])
+    def cuadro(z,T,n):
+        z.final.use();z.final.clear();z._select(scene.shot(int(T*30+.01)))
+        for i in range(n):z._exposure(T+((i+.5)/n-.5)*.23/30,1/n)
+        a=np.frombuffer(z.final.read(components=3),'u1').reshape(z.final.height,z.final.width,3)
+        f=cv2.resize(a,(1080,1920),interpolation=cv2.INTER_AREA)[::-1,:,::-1]
+        b=np.dstack([f,np.full(f.shape[:2],255,'u1')]).copy();sf=cai.ImageSurface.create_for_data(memoryview(b.data).cast('B'),cai.FORMAT_RGB24,1080,1920,4320);c=cai.Context(sf);c.set_line_join(1);c.set_line_cap(1);capa(c,T);subs(c,T);sf.flush();return b
+def rap(T):return 5.5<T<7.0 or 15.6<T<17.9 or 19.5<T<21.6
+a=sys.argv[1]
+if a=='son':
+    F=T_
+    s.S=[(0,0,''),(F['win'],0,'slide'),(F['cena'],0,'slide'),(F['papa'],0,''),(F['fotos'],0,'slide'),(F['oido'],0,'slide'),(F['jardin'],0,''),(F['que'],0,'slide'),(F['a1'],0,'slide'),(F['b1'],0,'slide'),(F['fin'],0,'slide')]
+    s.fx=[(2003,e(0,'dolar')-.03,.22,.6),(1143,e(0)-.02,.34,1.4),(2358,t(1,'sirven')-.1,.12,.3),(2182,e(1)-.02,.4,.5),(2364,5.95,.18),(2364,6.4,.18),(1143,e(2)-.03,.4,1.4),(494,t(3),.35,3),(1143,e(4)-.05,.42,1.6),(195,F['jardin'],.13,1.8),(2364,F['a1'],.24),(561,e(5,'ellos')-.02,.24,.7),(2364,F['b1'],.24),(1143,e(5)-.03,.36,1.3)]
+    s.mus=[('mus565.mp3',20,0,t(2),.24),('mus871.mp3',12,t(2),s.D,.32)];s.sil=[(t(4)-.1,e(4)+.1)];hist.son(s)
+elif a=='hoja':
+    r=Rr();o=[cv2.resize(r.cuadro(float(x),1)[:,:,:3],(360,640)) for x in sys.argv[2:]]
+    while len(o)%5:o.append(o[0]*0)
+    cv2.imwrite('h4.jpg',np.vstack([np.hstack(o[i:i+5]) for i in range(0,len(o),5)]))
+else:
+    k,K=int(a),int(sys.argv[2]);N=int(L*30);r=Rr();import time;t0=time.time()
+    f0,f1=N*k//K,N*(k+1)//K;o=f'D_p{k}'
+    p=subprocess.Popen(f'ffmpeg -v error -y -f rawvideo -pix_fmt bgr0 -s 1080x1920 -r 30 -i - -c:v libx264 -preset veryfast -crf 17 -pix_fmt yuv420p tmp_{o}.mp4',shell=True,stdin=subprocess.PIPE)
+    for f in range(f0,f1):
+        p.stdin.write(r.cuadro(f/30,3 if rap(f/30) else 2).data)
+        if f%30==0:print(f,round(time.time()-t0),flush=True)
+    p.stdin.close();assert p.wait()==0;os.replace(f'tmp_{o}.mp4',o+'.mp4');print('fin',flush=True)
+##### monta.sh
+ffmpeg -v error -y -i D_mix.wav -af loudnorm=I=-14:TP=-1.5:LRA=9 -ar 48000 -c:a aac -b:a 192k D.m4a
+printf "file D_p0.mp4\nfile D_p1.mp4\n" > D.txt
+ffmpeg -v error -y -f concat -i D.txt -i D.m4a -map 0:v -map 1:a -c copy -movflags +faststart -shortest D.mp4
